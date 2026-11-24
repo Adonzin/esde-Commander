@@ -87,6 +87,8 @@ class CategoriesScreen {
         a.addWeighted(make, newMoon, 1, 8);
         a.addWeighted(make, newCol, 1, 8);
         root.addView(make);
+        Button newPorts = a.button("+ Android ports in a console's system", false);
+        root.addView(newPorts, new LinearLayout.LayoutParams(-1, -2));
 
         TextView empty = a.text("No categories yet. Start with one of the buttons above.", 14, MainActivity.MUTED, false);
         empty.setPadding(a.dp(4), a.dp(16), 0, 0);
@@ -110,6 +112,7 @@ class CategoriesScreen {
         newApps.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { editDetails(null, EsdeConfig.KIND_APPS); } });
         newMoon.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { editDetails(null, EsdeConfig.KIND_MOONLIGHT); } });
         newCol.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { editDetails(null, EsdeConfig.KIND_COLLECTION); } });
+        newPorts.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { pickPortSystem(); } });
         undoBtn.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { undo(); } });
         list.setOnItemClickListener(new AdapterView.OnItemClickListener() {
             public void onItemClick(AdapterView<?> p, View v, int pos, long id) { categoryMenu(shown.get(pos)); }
@@ -144,12 +147,20 @@ class CategoriesScreen {
     private String describe(EsdeConfig cfg, EsdeConfig.Category c) {
         String what;
         if (EsdeConfig.KIND_APPS.equals(c.kind)) { int n = cfg.apps(c).size(); what = n + " app" + (n == 1 ? "" : "s"); }
+        else if (EsdeConfig.KIND_PORTS.equals(c.kind)) { int n = cfg.apps(c).size(); what = n + " port" + (n == 1 ? "" : "s"); }
         else if (EsdeConfig.KIND_MOONLIGHT.equals(c.kind)) { int n = cfg.moonlightGames(c).size(); what = n + " game" + (n == 1 ? "" : "s") + " on " + c.pc; }
         else { int n = cfg.collectionEntries(c).size(); what = n + " entr" + (n == 1 ? "y" : "ies"); }
         return c.fullName + "\n" + c.kindLabel() + " · " + what;
     }
 
     private void categoryMenu(final EsdeConfig.Category c) {
+        if (EsdeConfig.KIND_PORTS.equals(c.kind)) {
+            final String[] items = {"Choose ports", "Remove all ports (ES-DE's own " + c.name + " comes back)"};
+            a.dialog().setTitle(c.fullName).setItems(items, new DialogInterface.OnClickListener() {
+                public void onClick(DialogInterface d, int w) { if (w == 0) editItems(c); else confirmDelete(c); }
+            }).setNegativeButton("Close", null).show();
+            return;
+        }
         final boolean collection = EsdeConfig.KIND_COLLECTION.equals(c.kind);
         String change = EsdeConfig.KIND_APPS.equals(c.kind) ? "Choose apps" : EsdeConfig.KIND_MOONLIGHT.equals(c.kind) ? "Edit games" : "Choose entries";
         final boolean moon = EsdeConfig.KIND_MOONLIGHT.equals(c.kind);
@@ -287,7 +298,7 @@ class CategoriesScreen {
     // ================================================================ items
 
     private void editItems(EsdeConfig.Category c) {
-        if (EsdeConfig.KIND_APPS.equals(c.kind)) pickApps(c);
+        if (EsdeConfig.KIND_APPS.equals(c.kind) || EsdeConfig.KIND_PORTS.equals(c.kind)) pickApps(c);
         else if (EsdeConfig.KIND_MOONLIGHT.equals(c.kind)) editGames(c);
         else pickEntries(c);
     }
@@ -322,7 +333,8 @@ class CategoriesScreen {
                 final Set<String> chosen = new HashSet<String>(current.values());
                 a.ui.post(new Runnable() {
                     public void run() {
-                        tickList("Apps in \"" + c.fullName + "\"", items, chosen, new Picked() {
+                        final boolean ports = EsdeConfig.KIND_PORTS.equals(c.kind);
+                        tickList((ports ? "Android ports in \"" : "Apps in \"") + c.fullName + "\"", items, chosen, new Picked() {
                             public void picked(final List<Item> sel) {
                                 final Map<String, String> apps = new LinkedHashMap<String, String>();
                                 for (Item it : sel) {
@@ -332,6 +344,7 @@ class CategoriesScreen {
                                     while (apps.containsKey(nm)) nm = nm + " ";
                                     apps.put(nm.trim().isEmpty() ? it.key : nm, it.key);
                                 }
+                                if (ports) { savePorts(c, apps); return; }
                                 save("Saving " + c.fullName + "…", new Job() {
                                     public String run() throws IOException {
                                         cfg.saveAppCategory(c, apps);
@@ -345,6 +358,115 @@ class CategoriesScreen {
                 });
             }
         });
+    }
+
+    // ================================================================ Android ports in ES-DE's own systems
+
+    /** Step 1: which of ES-DE's systems (systems that already have ports first). */
+    private void pickPortSystem() {
+        final EsdeConfig cfg = cfg();
+        background("Reading ES-DE's systems…", new Runnable() {
+            public void run() {
+                final String xml = a.esdeSystemsXml(cfg);
+                a.ui.post(new Runnable() {
+                    public void run() {
+                        if (xml == null) { a.toast("Couldn't read ES-DE's system list."); return; }
+                        List<PortSystems.Sys> all = PortSystems.offered(xml);
+                        Collections.sort(all, new Comparator<PortSystems.Sys>() {
+                            public int compare(PortSystems.Sys x, PortSystems.Sys y) { return x.fullName.compareToIgnoreCase(y.fullName); }
+                        });
+                        final List<Item> items = new ArrayList<Item>();
+                        for (EsdeConfig.Category c : cfg.categories())
+                            if (EsdeConfig.KIND_PORTS.equals(c.kind)) items.add(new Item(c.name, c.fullName, "has " + cfg.apps(c).size() + " ports"));
+                        for (PortSystems.Sys sys : all) {
+                            if (cfg.find(EsdeConfig.KIND_PORTS, sys.name) != null) continue;
+                            items.add(new Item(sys.name, sys.fullName, new File(a.romDir, sys.name).isDirectory() ? null : "no folder yet"));
+                        }
+                        pickOne("Which system should the ports go in?", items, new Picked() {
+                            public void picked(List<Item> sel) {
+                                String name = sel.get(0).key;
+                                EsdeConfig.Category c = cfg.find(EsdeConfig.KIND_PORTS, name);
+                                if (c != null) { pickApps(c); return; }
+                                String problem = cfg.portsProblem(name);
+                                if (problem != null) { a.dialog().setTitle("Can't add ports here").setMessage(problem).setPositiveButton("OK", null).show(); return; }
+                                final EsdeConfig.Category n = new EsdeConfig.Category();
+                                n.kind = EsdeConfig.KIND_PORTS;
+                                n.name = name;
+                                n.fullName = sel.get(0).label;
+                                a.dialog().setTitle("Android ports in " + n.fullName)
+                                        .setMessage("You'll pick installed apps, and they'll show up in " + n.fullName + " next to your other "
+                                                + "games, getting game artwork when you download art.\n\n"
+                                                + "How: the app copies ES-DE's own " + n.fullName + " settings into your custom systems file and adds "
+                                                + "an \"" + PortSystems.LABEL + "\" launch option, which each port is set to use. Your emulators and games "
+                                                + "stay as they are.\n\nOne thing to know: while the copy is in place, ES-DE's own updates to this "
+                                                + "system don't reach it. ES-DE Commander's updates bring the newer definitions, and removing all "
+                                                + "ports puts ES-DE's own back. You can also undo.")
+                                        .setPositiveButton("Choose ports", new DialogInterface.OnClickListener() {
+                                            public void onClick(DialogInterface d, int w) { pickApps(n); }
+                                        }).setNegativeButton("Cancel", null).show();
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+
+    /** Step 3: save (reads ES-DE's definitions off the main thread). */
+    private void savePorts(final EsdeConfig.Category c, final Map<String, String> ports) {
+        final EsdeConfig cfg = cfg();
+        final boolean existed = cfg.find(EsdeConfig.KIND_PORTS, c.name) != null;
+        if (ports.isEmpty() && !existed) { a.toast("No ports chosen, nothing changed."); return; }
+        save("Saving " + c.fullName + "…", new Job() {
+            public String run() throws IOException {
+                String xml = a.esdeSystemsXml(cfg);
+                if (xml == null) throw new IOException("couldn't read ES-DE's system list");
+                cfg.savePorts(c, ports, xml);
+                if (ports.isEmpty()) return "Removed the ports. " + c.fullName + " is ES-DE's own again.";
+                return ports.size() + " Android port" + (ports.size() == 1 ? "" : "s") + " in " + c.fullName
+                        + ". Close ES-DE completely and open it again. Tap Download art for their artwork.";
+            }
+        });
+    }
+
+    /** A filterable list where you pick one. */
+    private void pickOne(String title, final List<Item> all, final Picked cb) {
+        LinearLayout wrap = new LinearLayout(a);
+        wrap.setOrientation(LinearLayout.VERTICAL);
+        wrap.setPadding(a.dp(20), a.dp(4), a.dp(20), 0);
+        final EditText filter = new EditText(a);
+        filter.setSingleLine(true);
+        filter.setHint("Type to filter " + all.size());
+        wrap.addView(filter);
+        final List<Item> visible = new ArrayList<Item>(all);
+        final ArrayAdapter<Item> adapter = new ArrayAdapter<Item>(a, android.R.layout.simple_list_item_1, visible) {
+            @Override public View getView(int pos, View cv, ViewGroup parent) {
+                TextView tv = (TextView) super.getView(pos, cv, parent);
+                tv.setTextColor(MainActivity.TEXT);
+                return tv;
+            }
+        };
+        final ListView lv = new ListView(a);
+        lv.setAdapter(adapter);
+        wrap.addView(lv, new LinearLayout.LayoutParams(-1, a.dp(330)));
+        final AlertDialog dlg = a.dialog().setTitle(title).setView(wrap).setNegativeButton("Cancel", null).show();
+        lv.setOnItemClickListener(new AdapterView.OnItemClickListener() {
+            public void onItemClick(AdapterView<?> p, View v, int pos, long id) {
+                dlg.dismiss();
+                cb.picked(Collections.singletonList(visible.get(pos)));
+            }
+        });
+        filter.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int x, int y, int z) { }
+            public void onTextChanged(CharSequence s, int x, int y, int z) { }
+            public void afterTextChanged(Editable s) {
+                String q = s.toString().toLowerCase(Locale.ROOT).trim();
+                visible.clear();
+                for (Item it : all) if (q.isEmpty() || it.toString().toLowerCase(Locale.ROOT).contains(q) || it.key.contains(q)) visible.add(it);
+                adapter.notifyDataSetChanged();
+            }
+        });
+        lv.requestFocus();
     }
 
     /** Moonlight games: one per line, exactly as Moonlight shows them. */
@@ -549,15 +671,17 @@ class CategoriesScreen {
     private void confirmDelete(final EsdeConfig.Category c) {
         String what = EsdeConfig.KIND_COLLECTION.equals(c.kind)
                 ? "The collection is removed from ES-DE. The games and apps in it stay where they are."
+                : EsdeConfig.KIND_PORTS.equals(c.kind)
+                ? "The ports are taken out of " + c.fullName + " and ES-DE's own definition of it is used again. Your games stay where they are."
                 : "Its system is removed from ES-DE, along with the entries this app made for it. Anything else in its folder is kept.";
-        a.dialog().setTitle("Delete \"" + c.fullName + "\"?").setMessage(what + "\n\nYou can undo this.")
+        a.dialog().setTitle(EsdeConfig.KIND_PORTS.equals(c.kind) ? "Remove the ports from " + c.fullName + "?" : "Delete \"" + c.fullName + "\"?").setMessage(what + "\n\nYou can undo this.")
                 .setPositiveButton("Delete", new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         final EsdeConfig cfg = cfg();
                         save("Deleting…", new Job() {
                             public String run() throws IOException {
                                 cfg.delete(c);
-                                new CategoryLooks(a.esdeDir).forget(c.name);   // its pictures in theme copies go too
+                                if (!EsdeConfig.KIND_PORTS.equals(c.kind)) new CategoryLooks(a.esdeDir).forget(c.name);   // its pictures in theme copies go too
                                 return "Deleted \"" + c.fullName + "\".";
                             }
                         });

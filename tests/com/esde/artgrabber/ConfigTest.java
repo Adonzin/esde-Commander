@@ -29,6 +29,8 @@ public class ConfigTest {
         catch (Exception e) { System.out.println("    xml error: " + e.getMessage()); return false; }
     }
 
+    static EsdeConfig.Category cat(String name) { EsdeConfig.Category c = new EsdeConfig.Category(); c.name = name; return c; }
+
     public static void main(String[] a) throws Exception {
         File R = new File(a[0]);
         File esde = new File(R, "ES-DE"), roms = new File(R, "ROMs");
@@ -162,6 +164,98 @@ public class ConfigTest {
         check(cfg.collectionEntries(col).contains(new File(roms, "androidapps/VLC.app").getAbsolutePath()), "%ROMPATH% paths understood");
         cfg.delete(col);
         check(!cfg.collectionFile("MediaApps").exists() && "Action".equals(cfg.setting("CollectionSystemsCustom")), "deleting switches it off again");
+
+        // ---- Android ports in one of ES-DE's own systems (real bundled definitions)
+        String bundled = EsdeConfig.read(new File("assets/esde/es_systems.xml"));
+        check(bundled != null && PortSystems.parse(bundled).size() > 150, "ES-DE's bundled definitions read: " + (bundled == null ? 0 : PortSystems.parse(bundled).size()));
+        boolean offersApps = false;
+        for (PortSystems.Sys o : PortSystems.offered(bundled)) if (o.name.equals("androidapps")) offersApps = true;
+        check(!offersApps && PortSystems.find(bundled, "ps2") != null, "console systems offered, app systems not");
+        String ps2Original = PortSystems.find(bundled, "ps2").block;
+        write(new File(esde, "settings/es_settings.xml"), read(new File(esde, "settings/es_settings.xml"))
+                + "<bool name=\"AlternativeEmulatorPerGame\" value=\"false\" />\n");
+        File gl = new File(esde, "gamelists/ps2/gamelist.xml");
+        String scraped = "<?xml version=\"1.0\"?>\n<gameList>\n\t<alternativeEmulator>\n\t\t<label>NetherSX2 (Standalone)</label>\n\t</alternativeEmulator>\n"
+                + "\t<game>\n\t\t<path>./Shadow of the Colossus.chd</path>\n\t\t<name>Shadow of the Colossus</name>\n\t</game>\n"
+                + "\t<game>\n\t\t<path>./DRAGON QUEST VIII.app</path>\n\t\t<name>Dragon Quest VIII: Journey of the Cursed King</name>\n\t\t<rating>0.9</rating>\n\t</game>\n</gameList>\n";
+        write(gl, scraped);
+        new File(roms, "ps2").mkdirs();
+        write(new File(roms, "ps2/Shadow of the Colossus.chd"), "x");
+        String sysBeforePorts = read(sys);
+        EsdeConfig.Category ps2 = new EsdeConfig.Category();
+        ps2.name = "ps2";
+        Map<String, String> ports = new LinkedHashMap<String, String>();
+        ports.put("DRAGON QUEST VIII", "com.square_enix.android_googleplay.dq8j");
+        ports.put("Final Fantasy X", "com.square_enix.android_googleplay.ffx");
+        cfg.savePorts(ps2, ports, bundled);
+        String ov = EsdeConfig.systemBlock(read(sys), "ps2");
+        check(ov != null && EsdeConfig.isOurs(read(sys), ov) && wellFormed(sys), "PS2 definition copied into the custom file, valid XML");
+        check(ov.contains("<path>%ROMPATH%/ps2</path>") && ov.contains("<theme>ps2</theme>") && ov.contains("Sony PlayStation 2"), "same folder, theme and name as ES-DE's");
+        check(ov.contains(".iso .ISO") && ov.contains(" .app .APP</extension>"), ".app added to ES-DE's file types");
+        java.util.regex.Matcher lm = java.util.regex.Pattern.compile("<command label=\"([^\"]*)\"").matcher(ov);
+        List<String> labels = new ArrayList<String>();
+        while (lm.find()) labels.add(lm.group(1));
+        java.util.regex.Matcher om = java.util.regex.Pattern.compile("<command label=\"([^\"]*)\"").matcher(ps2Original);
+        List<String> origLabels = new ArrayList<String>();
+        while (om.find()) origLabels.add(om.group(1));
+        check(labels.size() == origLabels.size() + 1 && labels.subList(0, origLabels.size()).equals(origLabels)
+                && labels.get(labels.size() - 1).equals(PortSystems.LABEL), "ES-DE's emulators kept in order, Android port added last: " + labels.size());
+        check(ov.contains("<command label=\"Android port\">%ANDROIDAPP%=%FILEINJECT%</command>"), "port launches like ES-DE's Android apps");
+        check(read(new File(roms, "ps2/DRAGON QUEST VIII.app")).trim().equals("com.square_enix.android_googleplay.dq8j"), "port entry holds the package");
+        String g1 = read(gl);
+        check(wellFormed(gl), "gamelist still valid XML");
+        check(PortSystems.isPort(g1, "DRAGON QUEST VIII.app") && g1.contains("<rating>0.9</rating>") && g1.contains("Journey of the Cursed King"),
+                "existing entry gets the Android port option, its scraped data kept");
+        check(PortSystems.isPort(g1, "Final Fantasy X.app") && g1.contains("<name>Final Fantasy X</name>"), "new entry added for a port ES-DE hadn't listed");
+        check(g1.contains("NetherSX2 (Standalone)") && g1.contains("<path>./Shadow of the Colossus.chd</path>")
+                && !PortSystems.isPort(g1, "Shadow of the Colossus.chd"), "real PS2 games and the system's emulator choice untouched");
+        check(read(new File(esde, "settings/es_settings.xml")).contains("<bool name=\"AlternativeEmulatorPerGame\" value=\"true\" />")
+                && read(new File(esde, "settings/es_settings.xml")).contains("ShowHelpPrompts"), "per-game emulator choice switched back on, other settings kept");
+        check(cfg.find(EsdeConfig.KIND_PORTS, "ps2") != null && cfg.find(EsdeConfig.KIND_PORTS, "ps2").fullName.equals("Sony PlayStation 2"), "listed as a ports category");
+        check(cfg.refreshPorts(bundled) == 0, "no refresh needed while ES-DE's definition is unchanged");
+
+        // a newer ES-DE definition (after an app update) is picked up, ports kept
+        String newer = bundled.replace("<command label=\"Play! (Standalone)\">", "<command label=\"NewEmu (Standalone)\">%EMULATOR_NEWEMU%</command>\n        <command label=\"Play! (Standalone)\">");
+        check(cfg.refreshPorts(newer) == 1 && EsdeConfig.systemBlock(read(sys), "ps2").contains("NewEmu") && cfg.apps(ps2).size() == 2, "copy redone from a newer ES-DE definition");
+        cfg.undo();
+        check(!EsdeConfig.systemBlock(read(sys), "ps2").contains("NewEmu"), "and that can be undone");
+
+        // take one out
+        cfg.savePorts(ps2, Collections.singletonMap("Final Fantasy X", "com.square_enix.android_googleplay.ffx"), bundled);
+        check(!new File(roms, "ps2/DRAGON QUEST VIII.app").exists() && !read(gl).contains("DRAGON QUEST VIII") && PortSystems.isPort(read(gl), "Final Fantasy X.app"),
+                "removed port: its file and gamelist entry go");
+        // remove them all: ES-DE's own definition comes back
+        cfg.delete(cfg.find(EsdeConfig.KIND_PORTS, "ps2"));
+        check(read(sys).equals(sysBeforePorts) && EsdeConfig.systemBlock(read(sys), "ps2") == null, "deleting puts ES-DE's own PS2 back");
+        check(new File(roms, "ps2/Shadow of the Colossus.chd").isFile() && new File(roms, "ps2").isDirectory()
+                && !new File(roms, "ps2/Final Fantasy X.app").exists(), "PS2 games and folder kept");
+        check(read(gl).contains("Shadow of the Colossus") && !read(gl).contains("Final Fantasy X") && wellFormed(gl), "gamelist: ports gone, games kept");
+        check(cfg.find(EsdeConfig.KIND_PORTS, "ps2") == null, "no longer listed");
+
+        // with no gamelist yet, and a single-port save then undo
+        gl.delete();
+        String beforePs2 = read(sys);
+        cfg.savePorts(ps2, Collections.singletonMap("Dragon Quest", "com.example.dq"), bundled);
+        check(wellFormed(gl) && PortSystems.isPort(read(gl), "Dragon Quest.app"), "gamelist created when ES-DE hadn't made one");
+        cfg.undo();
+        check(!gl.exists() && read(sys).equals(beforePs2) && !new File(roms, "ps2/Dragon Quest.app").exists(), "undo removes everything again");
+
+        // the user's own definition of a system is never replaced
+        String ownGba = read(sys).replace("</systemList>", "    <system>\n        <name>gba</name>\n        <fullname>My GBA</fullname>\n"
+                + "        <path>/x</path>\n        <extension>.gba</extension>\n        <command label=\"A\">%EMULATOR_X%</command>\n    </system>\n</systemList>");
+        write(sys, ownGba);
+        check(cfg.portsProblem("gba") != null, "system the user defined themself: explained, not changed");
+        boolean refusedPorts = false;
+        try { cfg.savePorts(cat("gba"), Collections.singletonMap("Port", "com.x"), bundled); } catch (IOException e) { refusedPorts = true; }
+        check(refusedPorts && read(sys).equals(ownGba), "and saving there is refused");
+        write(sys, beforePs2);
+
+        // gamelist text helpers
+        String amp = PortSystems.setPort(null, "Tom & Jerry.app", "Tom & Jerry");
+        check(amp.contains("<path>./Tom &amp; Jerry.app</path>") && PortSystems.isPort(amp, "Tom & Jerry.app")
+                && PortSystems.removeGame(amp, "Tom & Jerry.app").indexOf("<game>") < 0, "names with & handled");
+        String twice = PortSystems.setPort(PortSystems.setPort(null, "A.app", "A"), "A.app", "A");
+        check(twice.split("<game>", -1).length == 2 && twice.split("<altemulator>", -1).length == 2, "saving twice doesn't duplicate");
 
         // ---- undo a creation completely
         EsdeConfig.Category tools = new EsdeConfig.Category();

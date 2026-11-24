@@ -14,6 +14,7 @@ An Android companion app for [ES-DE](https://es-de.org), made for handhelds like
 | **Android app category** | A new system on ES-DE's main screen, with the apps you tick | *Streaming*: Netflix, YouTube, Plex |
 | **Moonlight category** | A system whose entries open a game on your PC through Moonlight, directly | *Moonlight*: Cyberpunk 2077, Desktop |
 | **Collection** | An ES-DE custom collection of entries you already have, optionally as its own item | *Media*: VLC, Kodi, Plex |
+| **Android ports** | Android versions of console games inside that console's own ES-DE system | *Sony PlayStation 2*: Dragon Quest VIII next to your PS2 games |
 
 How it works under the hood:
 - App and Moonlight categories are written to `ES-DE/custom_systems/es_systems.xml`, with each category's entries in its own folder in your ROMs folder.
@@ -21,6 +22,7 @@ How it works under the hood:
 - Moonlight entries open Moonlight's shortcut screen directly (`%ANDROIDAPP%=com.limelight/com.limelight.ShortcutTrampoline`, the same way ES-DE opens apps, so no emulator find rule is needed) with the computer's name and the game's name, so each entry must be named exactly like the game in Moonlight. The root build of Moonlight is offered as an alternative emulator.
 - **Get games from my PC** fills a Moonlight category from Sunshine/Apollo itself: hosts are found on the network over mDNS (`_nvstream._tcp`, as Moonlight does), the PC name comes from its public `/serverinfo`, and the app list from the settings server's `/api/apps`. Sunshine takes HTTP Basic login and Apollo a `/api/login` session cookie; both are tried. Only home-network addresses are allowed, and the self-signed certificate is pinned on first use.
 - Collections are `ES-DE/collections/custom-<name>.cfg`, switched on in `es_settings.xml`.
+- **Android ports:** ES-DE only lists a system's own file types and starts every game with its emulator, so the app copies ES-DE's own definition of that system (from its bundled `es_systems.xml`, or `es_systems_saf.xml` in RetroArch SAF mode; packaged in this app under `assets/esde`, or your own copy in `ES-DE/resources` if you made one) into the custom systems file, adds `.app` files and an *Android port* launch option (`%ANDROIDAPP%=%FILEINJECT%`, as ES-DE's Android Apps system uses) after its own emulators, and sets each port to that option in the system's gamelist (`<altemulator>`). ES-DE reads the custom file first, so the copy replaces its own definition; your games, emulator choice and scraped data stay. App updates bring newer ES-DE definitions and the copies are redone from them. Removing all ports puts ES-DE's own definition back.
 - Entries this app made are marked `<!-- ES-DE Commander -->`. Systems, rules and files you made yourself are never changed, and ES-DE's own system names can't be reused.
 - Every change is backed up first (`ES-DE/commander/backups`), and **Undo last change** puts back every file it touched.
 - Close ES-DE before making changes: it reads these files when it starts.

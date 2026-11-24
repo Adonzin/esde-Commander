@@ -119,9 +119,34 @@ public class MainActivity extends Activity {
         repairMoonlight();
     }
 
+    /** ES-DE's own system definitions: your copy in ES-DE/resources if you made one, else the ones packaged here. */
+    String esdeSystemsXml(EsdeConfig cfg) {
+        File own = cfg.userBundledSystems();
+        if (own != null) return EsdeConfig.read(own);
+        java.io.InputStream in = null;
+        try {
+            in = getAssets().open("esde/" + cfg.bundledSystemsName());
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            return new String(bo.toByteArray(), "UTF-8");
+        } catch (java.io.IOException e) {
+            return null;
+        } finally {
+            if (in != null) try { in.close(); } catch (java.io.IOException ignored) { }
+        }
+    }
+
     /** Moves Moonlight categories made by older versions to the launch method ES-DE always understands. */
     void repairMoonlight() {
         if (esdeDir == null || romDir == null || !esdeDir.isDirectory()) return;
+        try {
+            EsdeConfig ports = new EsdeConfig(esdeDir, romDir);
+            boolean any = false;
+            for (EsdeConfig.Category c : ports.categories()) if (EsdeConfig.KIND_PORTS.equals(c.kind)) any = true;
+            if (any) ports.refreshPorts(esdeSystemsXml(ports));   // keep port systems in step with ES-DE's definitions
+        } catch (Exception ignored) { }
         try {
             int n = new EsdeConfig(esdeDir, romDir).repairMoonlight();
             if (n > 0) dialog().setTitle("Moonlight categories fixed")

@@ -32,7 +32,7 @@ import java.util.regex.Pattern;
  */
 public class EsdeConfig {
 
-    public static final String KIND_APPS = "apps", KIND_MOONLIGHT = "moonlight", KIND_COLLECTION = "collection";
+    public static final String KIND_APPS = "apps", KIND_MOONLIGHT = "moonlight", KIND_COLLECTION = "collection", KIND_PORTS = "ports";
     static final String MARK = "<!-- ES-DE Commander -->";
     static final String MOONLIGHT_EMU = "MOONLIGHT";
     static final String MOONLIGHT_EXT = ".moonlight";
@@ -40,6 +40,7 @@ public class EsdeConfig {
     /** One category made by this app. */
     public static class Category {
         public String kind, name, fullName, theme, pc;
+        public String base;        // ports: fingerprint of the ES-DE definition the copy was made from
         public boolean separate;   // collections: shown as their own item on the main screen
 
         public JSONObject toJson() throws JSONException {
@@ -47,6 +48,7 @@ public class EsdeConfig {
             if (theme != null) o.put("theme", theme);
             if (pc != null) o.put("pc", pc);
             if (separate) o.put("separate", true);
+            if (base != null) o.put("base", base);
             return o;
         }
 
@@ -58,12 +60,14 @@ public class EsdeConfig {
             c.theme = o.has("theme") ? o.optString("theme") : null;
             c.pc = o.has("pc") ? o.optString("pc") : null;
             c.separate = o.optBoolean("separate");
+            c.base = o.has("base") ? o.optString("base") : null;
             return c;
         }
 
         public String kindLabel() {
             return KIND_APPS.equals(kind) ? "Android app category"
-                    : KIND_MOONLIGHT.equals(kind) ? "Moonlight category" : "Collection";
+                    : KIND_MOONLIGHT.equals(kind) ? "Moonlight category"
+                    : KIND_PORTS.equals(kind) ? "Android ports in ES-DE's own system" : "Collection";
         }
     }
 
@@ -288,6 +292,98 @@ public class EsdeConfig {
         if (!cleaned.equals(text)) tx.write(findRulesFile(), cleaned);
     }
 
+    // ================================================================ Android ports in ES-DE's own systems
+
+    /** Where ES-DE keeps this system's gamelist (ES-DE/gamelists/<system>, or the ROM folder in legacy mode). */
+    File gamelistFile(String system) {
+        File legacy = new File(new File(romDir, system), "gamelist.xml");
+        if ("true".equals(boolSetting("LegacyGamelistFileLocation")) && legacy.isFile()) return legacy;
+        return new File(esdeDir, "gamelists/" + system + "/gamelist.xml");
+    }
+
+    /** The ES-DE definitions file ES-DE itself reads: your own copy in ES-DE/resources if you made one, else null. */
+    File userBundledSystems() {
+        String n = "true".equals(boolSetting("RetroArchSAFMode")) ? "es_systems_saf.xml" : "es_systems.xml";
+        File f = new File(esdeDir, "resources/systems/android/" + n);
+        return f.isFile() ? f : null;
+    }
+
+    /** Which of ES-DE's two bundled files is in use (it has a separate one for RetroArch's SAF mode). */
+    String bundledSystemsName() {
+        return "true".equals(boolSetting("RetroArchSAFMode")) ? "es_systems_saf.xml" : "es_systems.xml";
+    }
+
+    /** Why ports can't go into this system, or null. */
+    public String portsProblem(String system) {
+        String own = systemBlock(read(systemsFile()), system);
+        if (own != null && !isOurs(read(systemsFile()), own))
+            return "Your custom systems file already has its own \"" + system + "\" definition, which this app won't change. "
+                    + "To add ports yourself, put .app in its <extension> list and add this launch option:\n\n" + PortSystems.COMMAND;
+        return null;
+    }
+
+    /**
+     * Puts Android ports into one of ES-DE's own systems. ports maps entry name -> package; bundledXml is ES-DE's own
+     * es_systems.xml, whose definition of the system is copied with .app files and the Android port option added.
+     * Taking every port out puts ES-DE's own definition back.
+     */
+    public void savePorts(Category c, Map<String, String> ports, String bundledXml) throws IOException {
+        c.kind = KIND_PORTS;
+        PortSystems.Sys s = PortSystems.find(bundledXml, c.name);
+        if (s == null) throw new IOException("ES-DE has no system called \"" + c.name + "\".");
+        String problem = portsProblem(c.name);
+        if (problem != null) throw new IOException(problem);
+        if (ports.isEmpty()) {
+            if (find(KIND_PORTS, c.name) != null) delete(c);
+            return;
+        }
+        c.name = s.name;
+        c.fullName = s.fullName;
+        c.base = PortSystems.fingerprint(s);
+        Tx tx = new Tx("Android ports in " + c.fullName);
+        File dir = folder(c);
+        Map<String, String> before = apps(c);
+        Set<String> keep = new LinkedHashSet<String>();
+        File gl = gamelistFile(c.name);
+        String gamelist = read(gl);
+        String newList = gamelist;
+        for (Map.Entry<String, String> e : ports.entrySet()) {
+            String file = fileSafe(e.getKey());
+            if (file.isEmpty()) file = e.getValue();
+            keep.add(file + ".app");
+            File f = new File(dir, file + ".app");
+            String want = e.getValue().trim() + "\n";
+            if (!want.equals(read(f))) tx.write(f, want);
+            newList = PortSystems.setPort(newList, file + ".app", e.getKey().trim());
+        }
+        for (String old : before.keySet()) if (!keep.contains(old + ".app")) newList = PortSystems.removeGame(newList, old + ".app");
+        removeEntries(tx, dir, ".app", keep);
+        if (newList != null && !newList.equals(gamelist)) tx.write(gl, newList);
+        putSystem(tx, c.name, PortSystems.override(s));
+        putBool(tx, "AlternativeEmulatorPerGame", true);   // ports need ES-DE's per-game emulator choice (on by default)
+        upsert(tx, c);
+        tx.commit();
+    }
+
+    /**
+     * Port systems are copies of ES-DE's definitions. When an app update brings newer ones, the copies are redone
+     * from them so they keep up with ES-DE. Returns how many were updated.
+     */
+    public int refreshPorts(String bundledXml) throws IOException {
+        int n = 0;
+        if (bundledXml == null) return 0;
+        for (Category c : categories()) {
+            if (!KIND_PORTS.equals(c.kind)) continue;
+            PortSystems.Sys s = PortSystems.find(bundledXml, c.name);
+            if (s == null || PortSystems.fingerprint(s).equals(c.base) || portsProblem(c.name) != null) continue;
+            Map<String, String> ports = apps(c);
+            if (ports.isEmpty()) continue;
+            savePorts(c, ports, bundledXml);
+            n++;
+        }
+        return n;
+    }
+
     // ================================================================ collections
 
     /** Paths in a collection (as written: absolute, or %ROMPATH%/...). */
@@ -341,7 +437,13 @@ public class EsdeConfig {
             if (keep.size() != on.size()) putSetting(tx, "CollectionSystemsCustom", join(keep));
         } else {
             File dir = folder(c);
-            removeEntries(tx, dir, KIND_APPS.equals(c.kind) ? ".app" : MOONLIGHT_EXT, Collections.<String>emptySet());
+            if (KIND_PORTS.equals(c.kind)) {
+                File gl = gamelistFile(c.name);
+                String gamelist = read(gl), newList = gamelist;
+                for (String old : apps(c).keySet()) newList = PortSystems.removeGame(newList, old + ".app");
+                if (newList != null && !newList.equals(gamelist)) tx.write(gl, newList);
+            }
+            removeEntries(tx, dir, KIND_MOONLIGHT.equals(c.kind) ? MOONLIGHT_EXT : ".app", Collections.<String>emptySet());
             String text = read(systemsFile());
             if (text != null) {
                 String cleaned = removeSystem(text, c.name);
@@ -361,7 +463,7 @@ public class EsdeConfig {
         tx.commit();
         // remove the folder only if nothing else is in it
         File dir = folder(c);
-        if (!KIND_COLLECTION.equals(c.kind) && dir.isDirectory()) {
+        if (!KIND_COLLECTION.equals(c.kind) && !KIND_PORTS.equals(c.kind) && dir.isDirectory()) {
             String[] left = dir.list();
             if (left != null && left.length == 0) dir.delete();
         }
@@ -419,6 +521,24 @@ public class EsdeConfig {
         if (t == null) return null;
         Matcher m = Pattern.compile("<string\\s+name=\"" + Pattern.quote(key) + "\"\\s+value=\"([^\"]*)\"").matcher(t);
         return m.find() ? unx(m.group(1)) : null;
+    }
+
+    /** A true/false setting ("true", "false", or null when ES-DE uses its default). */
+    public String boolSetting(String key) {
+        String t = read(settingsFile());
+        if (t == null) return null;
+        Matcher m = Pattern.compile("<bool\\s+name=\"" + Pattern.quote(key) + "\"\\s+value=\"([^\"]*)\"").matcher(t);
+        return m.find() ? m.group(1).trim() : null;
+    }
+
+    /** Sets a true/false setting only if it's set the other way (when it's missing ES-DE's default applies). */
+    private void putBool(Tx tx, String key, boolean value) throws IOException {
+        String t = read(settingsFile());
+        if (t == null) return;
+        Pattern p = Pattern.compile("<bool\\s+name=\"" + Pattern.quote(key) + "\"\\s+value=\"" + (!value) + "\"\\s*/>");
+        Matcher m = p.matcher(t);
+        if (!m.find()) return;
+        tx.write(settingsFile(), t.substring(0, m.start()) + "<bool name=\"" + key + "\" value=\"" + value + "\" />" + t.substring(m.end()));
     }
 
     private void putSetting(Tx tx, String key, String value) throws IOException {

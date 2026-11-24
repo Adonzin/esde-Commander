@@ -208,7 +208,7 @@ class ThemesScreen {
                         if (kids != null && kids.length > 0) systems.add(sys);   // ES-DE hides empty systems anyway
                     }
                     for (EsdeConfig.Category c : new EsdeConfig(a.esdeDir, a.romDir).categories())
-                        if (!EsdeConfig.KIND_COLLECTION.equals(c.kind)) { systems.remove(c.name); systems.remove(c.theme); }
+                        if (!EsdeConfig.KIND_COLLECTION.equals(c.kind) && !EsdeConfig.KIND_PORTS.equals(c.kind)) { systems.remove(c.name); systems.remove(c.theme); }
                     List<String> missing = ThemeCopies.missingArt(copy, systems);
                     if (missing.isEmpty()) msg = "All " + systems.size() + " of your systems have a carousel image in this copy.";
                     else msg = missing.size() + " of your " + systems.size() + " systems have no carousel image in this copy:\n\n• "

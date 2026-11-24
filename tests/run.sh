@@ -8,7 +8,7 @@ WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$WORK/out" "$WORK/lib" "$WORK/lib2" "$WORK/lib3" "$WORK/lib4" "$WORK/lib5" "$WORK/lib6" "$WORK/lib7" "$WORK/lib8"
 javac -nowarn -encoding UTF-8 -d "$WORK/out" -cp "$JSON" \
-  src/com/esde/artgrabber/{Names,Sgdb,Engine,SteamArt,Libretro,Updater,EsdeConfig,BundledSystems,ThemeLayout,ThemeArtPlan,ThemeCopies,CategoryLooks,SunshineClient}.java tests/EngineTest.java tests/com/esde/artgrabber/HttpTest.java tests/com/esde/artgrabber/SourcesTest.java tests/com/esde/artgrabber/UpdaterTest.java tests/com/esde/artgrabber/ConfigTest.java tests/com/esde/artgrabber/ThemeTest.java tests/com/esde/artgrabber/LooksTest.java tests/com/esde/artgrabber/SunshineTest.java
+  src/com/esde/artgrabber/{Names,Sgdb,Engine,SteamArt,Libretro,Updater,EsdeConfig,PortSystems,BundledSystems,ThemeLayout,ThemeArtPlan,ThemeCopies,CategoryLooks,SunshineClient}.java tests/EngineTest.java tests/com/esde/artgrabber/HttpTest.java tests/com/esde/artgrabber/SourcesTest.java tests/com/esde/artgrabber/UpdaterTest.java tests/com/esde/artgrabber/ConfigTest.java tests/com/esde/artgrabber/ThemeTest.java tests/com/esde/artgrabber/LooksTest.java tests/com/esde/artgrabber/SunshineTest.java
 echo "== Engine tests"
 java -Dfile.encoding=UTF-8 -cp "$WORK/out:$JSON" EngineTest "$WORK/lib" | grep -E "^  ok|ALL OK"
 echo "== HTTP tests (local fake SteamGridDB server)"

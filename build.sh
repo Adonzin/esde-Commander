@@ -8,7 +8,7 @@ aapt package -f -m -J build/gen -M AndroidManifest.xml -S res -I "$SDK"
 javac -nowarn -Xlint:-options -source 8 -target 8 -encoding UTF-8 -bootclasspath "$SDK" \
       -d build/obj $(find src build/gen -name '*.java')
 dalvik-exchange --dex --output=build/apk/classes.dex build/obj
-aapt package -f -M AndroidManifest.xml -S res -I "$SDK" -F build/unsigned.apk
+aapt package -f -M AndroidManifest.xml -S res -A assets -I "$SDK" -F build/unsigned.apk
 (cd build/apk && aapt add ../unsigned.apk classes.dex >/dev/null)
 zipalign -f -p 4 build/unsigned.apk build/aligned.apk
 [ -f release.keystore ] || keytool -genkeypair -keystore release.keystore -alias artgrabber \
