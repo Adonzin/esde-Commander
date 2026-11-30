@@ -64,6 +64,7 @@ ES-DE's built-in scrapers (ScreenScraper and TheGamesDB) often have nothing for 
 - **Fix unmatched:** search for the right game yourself, then download automatically or choose images.
 - **Pick art by hand:** browse every SteamGridDB image for a game as thumbnails and choose your own.
 - **Android apps and emulators:** each app's own icon becomes its cover, logo, screenshot and mix image (never the background), at 256 px to keep files small. Apps are never searched as games. App categories made here are treated the same way.
+- **Game list:** saves every game ES-DE shows, by system, to your Download folder as a text file or a spreadsheet (CSV), with ES-DE's titles. Android apps, emulators, app categories and games hidden in ES-DE are left out; Android games, ports and PC launchers count.
 - **Update app button:** checks this repository's releases and installs a newer version for you.
 - **Never re-downloads:** art you already have is skipped unless you choose to replace it.
 
@@ -107,6 +108,7 @@ tests/run.sh        # engine tests on the desktop JVM, incl. a fake SteamGridDB 
 | `src/com/esde/artgrabber/ThemeCopies.java`, `CategoryLooks.java` | Theme copies and custom looks |
 | `src/com/esde/artgrabber/ThemesScreen.java`, `LookEditor.java`, `LookRenderer.java` | Their screens and on-device drawing |
 | `src/com/esde/artgrabber/SunshineClient.java`, `MoonlightImport.java` | Reading a Sunshine/Apollo PC's app list, and its screens |
+| `src/com/esde/artgrabber/GameList.java` | The game list (text and CSV) |
 | `src/com/esde/artgrabber/DeviceAppArt.java` | Turns installed apps' icons into images |
 | `tests/` | Desktop tests |
 | `tools/sgdb_esde.py` | The original command-line version, for Termux or a PC |

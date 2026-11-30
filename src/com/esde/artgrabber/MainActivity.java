@@ -49,6 +49,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -117,6 +118,84 @@ public class MainActivity extends Activity {
         if (romDir == null || esdeDir == null) detectFolders(false);
         else updateLabels();
         repairMoonlight();
+    }
+
+    // ---------------------------------------------------------------- game list
+
+    void makeGameList() {
+        if (!canUseStorage()) { refreshAccessCard(); toast("Allow file access first."); return; }
+        if (romDir == null) { toast("Set your ROMs folder first (Folders card)."); return; }
+        final String[] formats = {"Text file (.txt)", "Spreadsheet (.csv, opens in Sheets or Excel)", "Both"};
+        dialog().setTitle("Make a game list").setItems(formats, new DialogInterface.OnClickListener() {
+            public void onClick(DialogInterface d, final int which) {
+                final AlertDialog wait = dialog().setMessage("Listing your games…").setCancelable(false).show();
+                new Thread(new Runnable() {
+                    public void run() {
+                        String msg = null, shareText = null;
+                        List<File> saved = new ArrayList<File>();
+                        GameList.Result r = null;
+                        try {
+                            Engine e = newEngine();
+                            String bundled = null, custom = null;
+                            StringBuilder cats = new StringBuilder("<systemList>");
+                            if (esdeDir != null) {
+                                EsdeConfig cfg = new EsdeConfig(esdeDir, romDir);
+                                bundled = esdeSystemsXml(cfg);
+                                custom = EsdeConfig.read(cfg.systemsFile());
+                                for (EsdeConfig.Category c : cfg.categories())
+                                    if (!EsdeConfig.KIND_COLLECTION.equals(c.kind) && !EsdeConfig.KIND_PORTS.equals(c.kind))
+                                        cats.append("<system><name>").append(EsdeConfig.x(c.name)).append("</name><fullname>")
+                                                .append(EsdeConfig.x(c.fullName)).append("</fullname></system>");
+                            }
+                            r = GameList.collect(e, GameList.fullNames(bundled, custom, cats.append("</systemList>").toString()));
+                            if (r.games.isEmpty()) throw new java.io.IOException("No games found in your system folders.");
+                            java.util.Date now = new java.util.Date();
+                            String day = new java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(now);
+                            String nice = java.text.DateFormat.getDateInstance(java.text.DateFormat.LONG).format(now);
+                            File dir = android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS);
+                            dir.mkdirs();
+                            String text = GameList.text(r, nice);
+                            if (which != 1) saved.add(writeText(new File(dir, "ES-DE games " + day + ".txt"), text));
+                            if (which != 0) saved.add(writeText(new File(dir, "ES-DE games " + day + ".csv"), GameList.csv(r)));
+                            shareText = text.length() < 300000 ? text : null;   // bigger lists are too much to hand over as text
+                        } catch (Exception ex) {
+                            msg = "Couldn't make the list: " + ex.getMessage();
+                        }
+                        final String fm = msg, fs = shareText;
+                        final GameList.Result fr = r;
+                        final List<File> fsaved = saved;
+                        ui.post(new Runnable() {
+                            public void run() {
+                                wait.dismiss();
+                                if (fm != null) { dialog().setTitle("Game list").setMessage(fm).setPositiveButton("OK", null).show(); return; }
+                                StringBuilder b = new StringBuilder(GameList.plural(fr.games.size(), "game", "games") + " in "
+                                        + GameList.plural(fr.bySystem.size(), "system", "systems") + ". Saved to your Download folder:\n");
+                                for (File f : fsaved) b.append("\n• ").append(f.getName());
+                                if (!fr.skippedSystems.isEmpty()) b.append("\n\nLeft out (apps and emulators): ").append(android.text.TextUtils.join(", ", fr.skippedSystems));
+                                if (fr.hidden > 0) b.append("\nAlso left out: ").append(GameList.plural(fr.hidden, "game", "games")).append(" hidden in ES-DE.");
+                                AlertDialog.Builder db = dialog().setTitle("Game list ready").setMessage(b.toString()).setPositiveButton("OK", null);
+                                if (fs != null) db.setNeutralButton("Share as text", new DialogInterface.OnClickListener() {
+                                    public void onClick(DialogInterface d2, int w) {
+                                        Intent send = new Intent(Intent.ACTION_SEND).setType("text/plain")
+                                                .putExtra(Intent.EXTRA_SUBJECT, "My ES-DE games").putExtra(Intent.EXTRA_TEXT, fs);
+                                        try { startActivity(Intent.createChooser(send, "Share game list")); }
+                                        catch (Exception ex) { toast("Nothing on this device can share text."); }
+                                    }
+                                });
+                                db.show();
+                                appendLog("  ▤ Game list: " + GameList.plural(fr.games.size(), "game", "games") + " → Download");
+                            }
+                        });
+                    }
+                }).start();
+            }
+        }).setNegativeButton("Cancel", null).show();
+    }
+
+    private static File writeText(File f, String text) throws java.io.IOException {
+        java.io.OutputStream o = new java.io.FileOutputStream(f);
+        try { o.write(text.getBytes("UTF-8")); } finally { o.close(); }
+        return f;
     }
 
     /** ES-DE's own system definitions: your copy in ES-DE/resources if you made one, else the ones packaged here. */
@@ -424,6 +503,18 @@ public class MainActivity extends Activity {
         cat.addView(catBtn, new LinearLayout.LayoutParams(-1, -2));
         catBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { new CategoriesScreen(MainActivity.this).open(); }
+        });
+
+        // game list
+        LinearLayout gl = card(left, "Game list");
+        TextView glHelp = text("Save a list of every game ES-DE shows, by system, to your Download folder: as text, "
+                + "or as a spreadsheet. Android apps and emulators are left out.", 14, MUTED, false);
+        glHelp.setPadding(0, dp(6), 0, dp(10));
+        gl.addView(glHelp);
+        Button glBtn = button("Make a game list…", true);
+        gl.addView(glBtn, new LinearLayout.LayoutParams(-1, -2));
+        glBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { makeGameList(); }
         });
 
         // manual mode
