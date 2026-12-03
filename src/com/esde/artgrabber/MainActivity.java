@@ -198,6 +198,18 @@ public class MainActivity extends Activity {
         return f;
     }
 
+    private String bundledCache, bundledKey;
+
+    /** ES-DE's own definitions, read once (needed to change ES-DE's systems). */
+    String esdeBundled() {
+        if (esdeDir == null || romDir == null) return null;
+        EsdeConfig c = new EsdeConfig(esdeDir, romDir);
+        File own = c.userBundledSystems();
+        String key = own != null ? own.getPath() + own.lastModified() : c.bundledSystemsName();
+        if (bundledCache == null || !key.equals(bundledKey)) { bundledCache = esdeSystemsXml(c); bundledKey = key; }
+        return bundledCache;
+    }
+
     /** ES-DE's own system definitions: your copy in ES-DE/resources if you made one, else the ones packaged here. */
     String esdeSystemsXml(EsdeConfig cfg) {
         File own = cfg.userBundledSystems();
@@ -222,9 +234,9 @@ public class MainActivity extends Activity {
         if (esdeDir == null || romDir == null || !esdeDir.isDirectory()) return;
         try {
             EsdeConfig ports = new EsdeConfig(esdeDir, romDir);
-            boolean any = false;
+            boolean any = !ports.emulators().isEmpty();
             for (EsdeConfig.Category c : ports.categories()) if (EsdeConfig.KIND_PORTS.equals(c.kind)) any = true;
-            if (any) ports.refreshPorts(esdeSystemsXml(ports));   // keep port systems in step with ES-DE's definitions
+            if (any) ports.refreshOverrides(esdeBundled());   // keep changed systems in step with ES-DE's definitions
         } catch (Exception ignored) { }
         try {
             int n = new EsdeConfig(esdeDir, romDir).repairMoonlight();
@@ -503,6 +515,18 @@ public class MainActivity extends Activity {
         cat.addView(catBtn, new LinearLayout.LayoutParams(-1, -2));
         catBtn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { new CategoriesScreen(MainActivity.this).open(); }
+        });
+
+        // emulators ES-DE doesn't know
+        LinearLayout em = card(left, "Emulators");
+        TextView emHelp = text("Add an emulator ES-DE doesn't know yet (a new one like Joey64, a fork or a test build) "
+                + "to any of ES-DE's systems, and choose it in ES-DE like the others.", 14, MUTED, false);
+        emHelp.setPadding(0, dp(6), 0, dp(10));
+        em.addView(emHelp);
+        Button emBtn = button("Open emulators…", true);
+        em.addView(emBtn, new LinearLayout.LayoutParams(-1, -2));
+        emBtn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { new EmulatorsScreen(MainActivity.this).open(); }
         });
 
         // game list

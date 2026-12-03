@@ -67,26 +67,50 @@ final class PortSystems {
     }
 
     /** ES-DE's definition with .app files and the Android port launch option added (indented like the custom file). */
-    static String override(Sys s) {
+    static String override(Sys s) { return override(s, true, java.util.Collections.<CustomEmulators.Emu>emptyList()); }
+
+    /**
+     * ES-DE's definition plus what this app adds: Android ports (.app files and the Android port option) and added
+     * emulators (their launch options after ES-DE's own, and any extra file types they take). ES-DE's own emulators
+     * stay first and in their order.
+     */
+    static String override(Sys s, boolean ports, List<CustomEmulators.Emu> emus) {
         String b = s.block;
+        List<String> addExt = new ArrayList<String>();
+        if (ports) addExt.addAll(Arrays.asList(".app", ".APP"));
+        for (CustomEmulators.Emu e : emus) addExt.addAll(CustomEmulators.bothCases(e.extensions));
         Matcher ext = Pattern.compile("(?s)(<extension>)(.*?)(</extension>)").matcher(b);
         if (ext.find()) {
             String list = ext.group(2).trim();
-            if (!(" " + list + " ").contains(" .app ")) list = list + " .app .APP";
+            for (String x : addExt) if (!(" " + list + " ").contains(" " + x + " ")) list = list + " " + x;
             b = b.substring(0, ext.start()) + ext.group(1) + list + ext.group(3) + b.substring(ext.end());
-        } else {
-            b = b.replaceFirst("</name>", "</name>\n        <extension>.app .APP</extension>");
+        } else if (!addExt.isEmpty()) {
+            StringBuilder l = new StringBuilder();
+            for (String x : new java.util.LinkedHashSet<String>(addExt)) l.append(l.length() == 0 ? "" : " ").append(x);
+            b = b.replaceFirst("</name>", "</name>\n        <extension>" + Matcher.quoteReplacement(l.toString()) + "</extension>");
         }
-        if (!b.contains(COMMAND)) {
+        StringBuilder add = new StringBuilder();
+        List<String> what = new ArrayList<String>();
+        if (ports) { if (!b.contains(COMMAND)) add.append("\n        ").append(COMMAND); what.add("Android ports"); }
+        for (CustomEmulators.Emu e : emus) { add.append("\n        ").append(e.commandXml()); what.add(e.label.trim()); }
+        if (add.length() > 0) {
             int last = b.lastIndexOf("</command>");
-            String add = "\n        " + COMMAND;
             if (last >= 0) b = b.substring(0, last + "</command>".length()) + add + b.substring(last + "</command>".length());
-            else b = b.replaceFirst("</extension>", "</extension>" + add);
+            else if (b.contains("</extension>")) b = b.replaceFirst("</extension>", "</extension>" + Matcher.quoteReplacement(add.toString()));
+            else b = b.replaceFirst("</name>", "</name>" + Matcher.quoteReplacement(add.toString()));
         }
-        b = b.replaceFirst("<system>", "<system>\n        <!-- ES-DE's own " + EsdeConfig.x(s.name).replace("--", "- -")
-                + " definition, plus Android ports (.app files and the \"" + LABEL + "\" launch option) -->");
+        StringBuilder note = new StringBuilder();
+        for (String w : what) note.append(note.length() == 0 ? "" : ", ").append(w);
+        b = b.replaceFirst("<system>", Matcher.quoteReplacement("<system>\n        <!-- ES-DE's own " + safeComment(s.name)
+                + " definition, plus what ES-DE Commander added: " + safeComment(note.toString()) + " -->"));
         // the bundled file indents systems by 4; keep that, so the block lines up in the custom file
         return b.startsWith("    ") ? b : "    " + b;
+    }
+
+    static String safeComment(String t) {
+        String c = EsdeConfig.x(t);
+        while (c.contains("--")) c = c.replace("--", "- -");
+        return c;
     }
 
     /** A short fingerprint of ES-DE's definition, to notice when a newer ES-DE definition comes with an app update. */

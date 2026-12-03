@@ -44,7 +44,7 @@ class CategoriesScreen {
 
     CategoriesScreen(MainActivity a) { this.a = a; }
 
-    private EsdeConfig cfg() { return new EsdeConfig(a.esdeDir, a.romDir); }
+    private EsdeConfig cfg() { return new EsdeConfig(a.esdeDir, a.romDir).withBundled(a.esdeBundled()); }
 
     // ================================================================ main screen
 
@@ -430,7 +430,7 @@ class CategoriesScreen {
     }
 
     /** A filterable list where you pick one. */
-    private void pickOne(String title, final List<Item> all, final Picked cb) {
+    void pickOne(String title, final List<Item> all, final Picked cb) {
         LinearLayout wrap = new LinearLayout(a);
         wrap.setOrientation(LinearLayout.VERTICAL);
         wrap.setPadding(a.dp(20), a.dp(4), a.dp(20), 0);
@@ -606,7 +606,7 @@ class CategoriesScreen {
     interface Picked { void picked(List<Item> selection); }
 
     /** Filterable tick list that keeps ticks while filtering. */
-    private void tickList(String title, final List<Item> all, final Set<String> chosen, final Picked cb) {
+    void tickList(String title, final List<Item> all, final Set<String> chosen, final Picked cb) {
         if (all.isEmpty()) { a.toast("Nothing found to choose from."); return; }
         LinearLayout wrap = new LinearLayout(a);
         wrap.setOrientation(LinearLayout.VERTICAL);
@@ -732,7 +732,7 @@ class CategoriesScreen {
         }).start();
     }
 
-    private void background(String busy, final Runnable work) {
+    void background(String busy, final Runnable work) {
         final AlertDialog wait = a.dialog().setMessage(busy).setCancelable(false).show();
         new Thread(new Runnable() {
             public void run() {

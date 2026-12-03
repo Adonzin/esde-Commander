@@ -27,6 +27,17 @@ How it works under the hood:
 - Every change is backed up first (`ES-DE/commander/backups`), and **Undo last change** puts back every file it touched.
 - Close ES-DE before making changes: it reads these files when it starts.
 
+## Emulators ES-DE doesn't know
+
+The **Emulators** screen adds any Android emulator to ES-DE's own systems: a new one (such as [Joey64](https://github.com/JoeysRetroHandhelds/joey64)), a fork, or a test build with its own package name.
+
+- Pick the app, the systems, and how it gets the game: a content URI (`%DATA%=%ROMPROVIDER%`), a storage URI (`%DATA%=%ROMSAF%`), a file path in an extra, *the same way as another emulator* (copied from ES-DE's own launch options for those systems, for forks), or your own launch settings in ES-DE's syntax. The screen that opens game files is found from the app's VIEW intent filters; you can choose another.
+- Known emulators fill themselves in. Joey64: `com.joeysretro.joey64/com.joeysretro.joey64.MainActivity`, VIEW with `%ROMPROVIDER%`, for Nintendo 64 and 64DD, from its README's *Starting games from a frontend*.
+- Each system gets a copy of ES-DE's definition in `custom_systems/es_systems.xml` with the emulator's launch option after ES-DE's own: `%ANDROIDAPP%=package/activity` plus the launch settings. That form needs no `es_find_rules.xml` entry. Android ports and added emulators share the same copy, and app updates bring newer ES-DE definitions.
+- Optionally it becomes the emulator ES-DE uses for the whole system (the gamelist's `alternativeEmulator`, as ES-DE writes it). Otherwise choose it in ES-DE: *Other settings → Alternative emulators*, or per game.
+- Renaming keeps games that were set to it; removing one sends those games back to the system's emulator and, when nothing else is added, puts ES-DE's own definition back. Every change can be undone. Systems you defined yourself are never changed: the app shows the line to add instead.
+- The list lives in `ES-DE/commander/emulators.json`.
+
 ## Themes and custom looks
 
 ES-DE themes only have artwork for ES-DE's own systems, so new categories normally borrow another system's look or show just their name. ES-DE Commander can give them their own:
@@ -108,6 +119,7 @@ tests/run.sh        # engine tests on the desktop JVM, incl. a fake SteamGridDB 
 | `src/com/esde/artgrabber/ThemeCopies.java`, `CategoryLooks.java` | Theme copies and custom looks |
 | `src/com/esde/artgrabber/ThemesScreen.java`, `LookEditor.java`, `LookRenderer.java` | Their screens and on-device drawing |
 | `src/com/esde/artgrabber/SunshineClient.java`, `MoonlightImport.java` | Reading a Sunshine/Apollo PC's app list, and its screens |
+| `src/com/esde/artgrabber/CustomEmulators.java`, `EmulatorsScreen.java` | Emulators ES-DE doesn't know, and their screen |
 | `src/com/esde/artgrabber/GameList.java` | The game list (text and CSV) |
 | `src/com/esde/artgrabber/DeviceAppArt.java` | Turns installed apps' icons into images |
 | `tests/` | Desktop tests |

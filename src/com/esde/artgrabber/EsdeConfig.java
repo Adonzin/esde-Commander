@@ -15,6 +15,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -359,9 +360,9 @@ public class EsdeConfig {
         for (String old : before.keySet()) if (!keep.contains(old + ".app")) newList = PortSystems.removeGame(newList, old + ".app");
         removeEntries(tx, dir, ".app", keep);
         if (newList != null && !newList.equals(gamelist)) tx.write(gl, newList);
-        putSystem(tx, c.name, PortSystems.override(s));
         putBool(tx, "AlternativeEmulatorPerGame", true);   // ports need ES-DE's per-game emulator choice (on by default)
         upsert(tx, c);
+        rebuildSystem(tx, c.name, bundledXml);
         tx.commit();
     }
 
@@ -369,20 +370,164 @@ public class EsdeConfig {
      * Port systems are copies of ES-DE's definitions. When an app update brings newer ones, the copies are redone
      * from them so they keep up with ES-DE. Returns how many were updated.
      */
-    public int refreshPorts(String bundledXml) throws IOException {
-        int n = 0;
+    public int refreshPorts(String bundledXml) throws IOException { return refreshOverrides(bundledXml); }
+
+    /**
+     * The systems this app changed (ports, added emulators) are copies of ES-DE's definitions. When an app update brings
+     * newer ones, the copies are redone from them so they keep up with ES-DE. Returns how many were updated.
+     */
+    public int refreshOverrides(String bundledXml) throws IOException {
         if (bundledXml == null) return 0;
-        for (Category c : categories()) {
-            if (!KIND_PORTS.equals(c.kind)) continue;
-            PortSystems.Sys s = PortSystems.find(bundledXml, c.name);
-            if (s == null || PortSystems.fingerprint(s).equals(c.base) || portsProblem(c.name) != null) continue;
-            Map<String, String> ports = apps(c);
-            if (ports.isEmpty()) continue;
-            savePorts(c, ports, bundledXml);
+        String text = read(systemsFile());
+        if (text == null) return 0;
+        Set<String> systems = new java.util.TreeSet<String>();
+        for (Category c : categories()) if (KIND_PORTS.equals(c.kind)) systems.add(c.name);
+        for (CustomEmulators.Emu e : emulators()) systems.addAll(e.systems);
+        Tx tx = new Tx("Updated from newer ES-DE definitions");
+        int n = 0;
+        for (String sys : systems) {
+            String want = wantedOverride(sys, bundledXml);
+            String have = systemBlock(read(systemsFile()), sys);
+            if (want == null || have == null || !isOurs(read(systemsFile()), have)) continue;
+            if (have.trim().replaceAll("\\s+", " ").equals(want.trim().replaceAll("\\s+", " "))) continue;
+            putSystem(tx, sys, want);
             n++;
         }
+        tx.commit();
         return n;
     }
+
+    /** What the system's copy should be now (ports and emulators from the registries), or null for ES-DE's own. */
+    String wantedOverride(String system, String bundledXml) {
+        PortSystems.Sys s = PortSystems.find(bundledXml, system);
+        if (s == null) return null;
+        boolean ports = find(KIND_PORTS, s.name) != null;
+        List<CustomEmulators.Emu> emus = new ArrayList<CustomEmulators.Emu>();
+        for (CustomEmulators.Emu e : emulators()) if (e.systems.contains(s.name)) emus.add(e);
+        if (!ports && emus.isEmpty()) return null;
+        return PortSystems.override(s, ports, emus);
+    }
+
+    /** Writes the system's copy from the registries, or puts ES-DE's own definition back when nothing is added. */
+    private void rebuildSystem(Tx tx, String system, String bundledXml) throws IOException {
+        String want = bundledXml == null ? null : wantedOverride(system, bundledXml);
+        if (want != null) { putSystem(tx, system, want); return; }
+        if (find(KIND_PORTS, system) != null || hasEmulators(system)) {
+            if (bundledXml == null) throw new IOException("couldn't read ES-DE's system list");
+            return;   // ES-DE has no such system any more: leave the copy as it is
+        }
+        String text = read(systemsFile());
+        String have = systemBlock(text, system);
+        if (have == null || !isOurs(text, have)) return;
+        String cleaned = removeSystem(text, system);
+        if (!cleaned.equals(text)) tx.write(systemsFile(), cleaned);
+    }
+
+    private boolean hasEmulators(String system) {
+        for (CustomEmulators.Emu e : emulators()) if (e.systems.contains(system)) return true;
+        return false;
+    }
+
+    // ================================================================ emulators ES-DE doesn't know
+
+    /** ES-DE's own definitions (es_systems.xml), needed to change its systems. Set by the app; tests set it too. */
+    public String bundledXml;
+
+    public EsdeConfig withBundled(String xml) { this.bundledXml = xml; return this; }
+
+    File emulatorsFile() { return new File(esdeDir, "commander/emulators.json"); }
+
+    public List<CustomEmulators.Emu> emulators() { return CustomEmulators.parse(read(emulatorsFile())); }
+
+    /** Every launch option's label in these systems except the given emulator's own, lower-case. */
+    Set<String> labelsInUse(Set<String> systems, String exceptLabel) {
+        Set<String> out = new HashSet<String>();
+        for (String sys : systems) {
+            PortSystems.Sys s = bundledXml == null ? null : PortSystems.find(bundledXml, sys);
+            if (s != null) {
+                Matcher m = Pattern.compile("<command label=\"([^\"]*)\"").matcher(s.block);
+                while (m.find()) out.add(unx(m.group(1)).toLowerCase(Locale.ROOT));
+            }
+            if (find(KIND_PORTS, sys) != null) out.add(PortSystems.LABEL.toLowerCase(Locale.ROOT));
+        }
+        for (CustomEmulators.Emu e : emulators()) {
+            if (exceptLabel != null && e.label.trim().equalsIgnoreCase(exceptLabel.trim())) continue;
+            for (String sys : e.systems) if (systems.contains(sys)) { out.add(e.label.trim().toLowerCase(Locale.ROOT)); break; }
+        }
+        return out;
+    }
+
+    /** Why it can't be saved as it is, or null. */
+    public String emulatorProblem(CustomEmulators.Emu e, CustomEmulators.Emu old) {
+        String p = CustomEmulators.problem(e, labelsInUse(e.systems, old == null ? null : old.label));
+        if (p != null) return p;
+        if (bundledXml == null) return "Couldn't read ES-DE's system list.";
+        for (String sys : e.systems) {
+            if (PortSystems.find(bundledXml, sys) == null) return "ES-DE has no system called \"" + sys + "\".";
+            String own = portsProblem(sys);
+            if (own != null) return own.replace("To add ports yourself, put .app in its <extension> list and add this launch option:",
+                    "To use this emulator there, add this launch option to it yourself:").replace(PortSystems.COMMAND, e.commandXml());
+        }
+        return null;
+    }
+
+    /**
+     * Adds an emulator to its systems (old: the same emulator before this change, or null when it's new). Each system
+     * gets a copy of ES-DE's definition with the emulator's launch option after ES-DE's own; where you made it the
+     * system's emulator, ES-DE uses it for every game there that isn't set otherwise.
+     */
+    public void saveEmulator(CustomEmulators.Emu e, CustomEmulators.Emu old) throws IOException {
+        String problem = emulatorProblem(e, old);
+        if (problem != null) throw new IOException(problem);
+        e.label = e.label.trim();
+        e.defaults.retainAll(e.systems);
+        Tx tx = new Tx((old == null ? "Added " : "Changed ") + e.label);
+        List<CustomEmulators.Emu> list = emulators();
+        List<CustomEmulators.Emu> next = new ArrayList<CustomEmulators.Emu>();
+        boolean replaced = false;
+        for (CustomEmulators.Emu o : list) {
+            if (old != null && o.label.trim().equalsIgnoreCase(old.label.trim())) { next.add(e); replaced = true; }
+            else next.add(o);
+        }
+        if (!replaced) next.add(e);
+        tx.write(emulatorsFile(), CustomEmulators.toJson(next));
+        Set<String> touched = new LinkedHashSet<String>(e.systems);
+        if (old != null) touched.addAll(old.systems);
+        for (String sys : touched) {
+            rebuildSystem(tx, sys, bundledXml);
+            File gl = gamelistFile(sys);
+            String g = read(gl), ng = g;
+            boolean nowHere = e.systems.contains(sys);
+            if (old != null) {
+                // games set to it in ES-DE follow a rename, or go back to the system's emulator where it's gone
+                ng = CustomEmulators.renameGameEmulator(ng, old.label.trim(), nowHere ? e.label : null);
+                if (!nowHere || !e.defaults.contains(sys) || !old.label.trim().equals(e.label))
+                    ng = CustomEmulators.clearSystemEmulator(ng, old.label.trim());
+            }
+            if (nowHere && e.defaults.contains(sys)) ng = CustomEmulators.setSystemEmulator(ng, e.label);
+            if (ng != null && !ng.equals(g)) tx.write(gl, ng);
+        }
+        tx.commit();
+    }
+
+    /** Takes it out of every system; games and systems set to it go back to ES-DE's choice. */
+    public void deleteEmulator(CustomEmulators.Emu e) throws IOException {
+        Tx tx = new Tx("Removed " + e.label);
+        List<CustomEmulators.Emu> next = new ArrayList<CustomEmulators.Emu>();
+        for (CustomEmulators.Emu o : emulators()) if (!o.label.trim().equalsIgnoreCase(e.label.trim())) next.add(o);
+        if (next.isEmpty()) tx.delete(emulatorsFile()); else tx.write(emulatorsFile(), CustomEmulators.toJson(next));
+        for (String sys : e.systems) {
+            rebuildSystem(tx, sys, bundledXml);
+            File gl = gamelistFile(sys);
+            String g = read(gl);
+            String ng = CustomEmulators.clearSystemEmulator(CustomEmulators.renameGameEmulator(g, e.label.trim(), null), e.label.trim());
+            if (ng != null && !ng.equals(g)) tx.write(gl, ng);
+        }
+        tx.commit();
+    }
+
+    /** Which emulator each of these systems uses now (its label, or null for ES-DE's first). */
+    public String systemEmulator(String system) { return CustomEmulators.systemEmulator(read(gamelistFile(system))); }
 
     // ================================================================ collections
 
@@ -444,10 +589,12 @@ public class EsdeConfig {
                 if (newList != null && !newList.equals(gamelist)) tx.write(gl, newList);
             }
             removeEntries(tx, dir, KIND_MOONLIGHT.equals(c.kind) ? MOONLIGHT_EXT : ".app", Collections.<String>emptySet());
-            String text = read(systemsFile());
-            if (text != null) {
-                String cleaned = removeSystem(text, c.name);
-                if (!cleaned.equals(text)) tx.write(systemsFile(), cleaned);
+            if (!KIND_PORTS.equals(c.kind)) {
+                String text = read(systemsFile());
+                if (text != null) {
+                    String cleaned = removeSystem(text, c.name);
+                    if (!cleaned.equals(text)) tx.write(systemsFile(), cleaned);
+                }
             }
         }
         List<Category> cats = categories();
@@ -460,6 +607,7 @@ public class EsdeConfig {
         }
         if (KIND_MOONLIGHT.equals(c.kind) && !moonlightLeft) putMoonlightRule(tx, false);
         saveRegistry(tx, rest);
+        if (KIND_PORTS.equals(c.kind)) rebuildSystem(tx, c.name, bundledXml);   // emulators added there stay
         tx.commit();
         // remove the folder only if nothing else is in it
         File dir = folder(c);
