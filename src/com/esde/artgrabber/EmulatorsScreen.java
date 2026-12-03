@@ -373,18 +373,34 @@ class EmulatorsScreen {
                     a.dialog().setTitle("Not saved yet").setMessage(problem).setPositiveButton("OK", null).show();
                     return;
                 }
-                dlg.dismiss();
                 final CustomEmulators.Emu e = w.copy();
-                save("Saving " + e.label + "…", new CategoriesScreen.Job() {
-                    public String run() throws IOException {
-                        cfg.saveEmulator(e, old);
-                        return e.label + " is in " + systemNames(e.systems, e.defaults, cfg)
-                                + ". Close ES-DE completely and open it again.";
-                    }
-                });
+                List<String> own = cfg.ownDefinitions(e.systems);
+                if (old != null) own.removeAll(old.systems);
+                if (own.isEmpty()) { dlg.dismiss(); store(cfg, e, old, false); return; }
+                String names = systemNames(new LinkedHashSet<String>(own), Collections.<String>emptySet(), cfg);
+                a.dialog().setTitle("Add to your own " + names + " entry?")
+                        .setMessage("Your custom systems file (ES-DE/custom_systems/es_systems.xml) already has its own entry for "
+                                + names + ", made by you or another app, so ES-DE uses that one instead of its built-in one.\n\n"
+                                + "The app can add " + e.label + " to it as one extra launch option, after the ones already there. "
+                                + "That line is marked, so changing or removing the emulator later only touches that line. "
+                                + "Nothing else in the entry changes, and you can undo."
+                                + (e.extensions.trim().isEmpty() ? "" : "\n\nThe extra file types aren't added to your own entry: "
+                                + "add them to its <extension> list yourself if it needs them."))
+                        .setPositiveButton("Add it", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int x) { dlg.dismiss(); store(cfg, e, old, true); }
+                        }).setNegativeButton("Cancel", null).show();
             }
         });
         name.requestFocus();
+    }
+
+    private void store(final EsdeConfig cfg, final CustomEmulators.Emu e, final CustomEmulators.Emu old, final boolean intoOwn) {
+        save("Saving " + e.label + "…", new CategoriesScreen.Job() {
+            public String run() throws IOException {
+                cfg.saveEmulator(e, old, intoOwn);
+                return e.label + " is in " + systemNames(e.systems, e.defaults, cfg) + ". Close ES-DE completely and open it again.";
+            }
+        });
     }
 
     static String shortClass(String activity, String pkg) {

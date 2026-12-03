@@ -35,6 +35,9 @@ public class EsdeConfig {
 
     public static final String KIND_APPS = "apps", KIND_MOONLIGHT = "moonlight", KIND_COLLECTION = "collection", KIND_PORTS = "ports";
     static final String MARK = "<!-- ES-DE Commander -->";
+    /** Ends a launch option this app added inside a system you defined yourself (only these lines are ever changed there). */
+    static final String LINE_MARK = "<!-- added by ES-DE Commander -->";
+    private static final Pattern MARKED_LINE = Pattern.compile("[ \\t]*<command\\b[^>]*>[^<]*</command>[ \\t]*" + Pattern.quote(LINE_MARK) + "[ \\t]*\\r?\\n?");
     static final String MOONLIGHT_EMU = "MOONLIGHT";
     static final String MOONLIGHT_EXT = ".moonlight";
 
@@ -410,6 +413,9 @@ public class EsdeConfig {
 
     /** Writes the system's copy from the registries, or puts ES-DE's own definition back when nothing is added. */
     private void rebuildSystem(Tx tx, String system, String bundledXml) throws IOException {
+        String cur = read(systemsFile());
+        String haveOwn = systemBlock(cur, system);
+        if (haveOwn != null && !isOurs(cur, haveOwn)) { syncOwnSystem(tx, system); return; }
         String want = bundledXml == null ? null : wantedOverride(system, bundledXml);
         if (want != null) { putSystem(tx, system, want); return; }
         if (find(KIND_PORTS, system) != null || hasEmulators(system)) {
@@ -421,6 +427,46 @@ public class EsdeConfig {
         if (have == null || !isOurs(text, have)) return;
         String cleaned = removeSystem(text, system);
         if (!cleaned.equals(text)) tx.write(systemsFile(), cleaned);
+    }
+
+    /** Systems you (or another app) defined yourself in the custom systems file, among these. */
+    public List<String> ownDefinitions(Set<String> systems) {
+        List<String> out = new ArrayList<String>();
+        String text = read(systemsFile());
+        for (String s : systems) {
+            String b = systemBlock(text, s);
+            if (b != null && !isOurs(text, b)) out.add(s);
+        }
+        return out;
+    }
+
+    /**
+     * In a system you defined yourself: puts the added emulators' launch options after your own, one marked line each,
+     * and takes out marked lines of emulators no longer there. Nothing else in your definition changes.
+     */
+    private void syncOwnSystem(Tx tx, String system) throws IOException {
+        String text = read(systemsFile());
+        String block = systemBlock(text, system);
+        if (block == null) return;
+        String nb = MARKED_LINE.matcher(block).replaceAll("");
+        StringBuilder add = new StringBuilder();
+        for (CustomEmulators.Emu e : emulators()) if (e.systems.contains(system)) add.append("        ").append(e.commandXml()).append(LINE_MARK).append("\n");
+        if (add.length() > 0) {
+            int last = nb.lastIndexOf("</command>");
+            if (last >= 0) {
+                int eol = nb.indexOf('\n', last);
+                int at = eol < 0 ? nb.length() : eol + 1;
+                nb = nb.substring(0, at) + (eol < 0 ? "\n" : "") + add + nb.substring(at);
+            } else {
+                int end = nb.lastIndexOf("</system>");
+                int ls = nb.lastIndexOf('\n', end) + 1;
+                nb = nb.substring(0, ls) + add + nb.substring(ls);
+            }
+        }
+        if (!nb.equals(block)) {
+            int i = text.indexOf(block);
+            tx.write(systemsFile(), text.substring(0, i) + nb + text.substring(i + block.length()));
+        }
     }
 
     private boolean hasEmulators(String system) {
@@ -442,7 +488,14 @@ public class EsdeConfig {
     /** Every launch option's label in these systems except the given emulator's own, lower-case. */
     Set<String> labelsInUse(Set<String> systems, String exceptLabel) {
         Set<String> out = new HashSet<String>();
+        String custom = read(systemsFile());
         for (String sys : systems) {
+            String ownBlock = systemBlock(custom, sys);
+            if (ownBlock != null && !isOurs(custom, ownBlock)) {
+                Matcher m = Pattern.compile("<command label=\"([^\"]*)\"").matcher(MARKED_LINE.matcher(ownBlock).replaceAll(""));
+                while (m.find()) out.add(unx(m.group(1)).toLowerCase(Locale.ROOT));
+                continue;
+            }
             PortSystems.Sys s = bundledXml == null ? null : PortSystems.find(bundledXml, sys);
             if (s != null) {
                 Matcher m = Pattern.compile("<command label=\"([^\"]*)\"").matcher(s.block);
@@ -462,11 +515,11 @@ public class EsdeConfig {
         String p = CustomEmulators.problem(e, labelsInUse(e.systems, old == null ? null : old.label));
         if (p != null) return p;
         if (bundledXml == null) return "Couldn't read ES-DE's system list.";
+        String custom = read(systemsFile());
         for (String sys : e.systems) {
-            if (PortSystems.find(bundledXml, sys) == null) return "ES-DE has no system called \"" + sys + "\".";
-            String own = portsProblem(sys);
-            if (own != null) return own.replace("To add ports yourself, put .app in its <extension> list and add this launch option:",
-                    "To use this emulator there, add this launch option to it yourself:").replace(PortSystems.COMMAND, e.commandXml());
+            String b = systemBlock(custom, sys);
+            boolean own = b != null && !isOurs(custom, b);
+            if (!own && PortSystems.find(bundledXml, sys) == null) return "ES-DE has no system called \"" + sys + "\".";
         }
         return null;
     }
@@ -476,9 +529,16 @@ public class EsdeConfig {
      * gets a copy of ES-DE's definition with the emulator's launch option after ES-DE's own; where you made it the
      * system's emulator, ES-DE uses it for every game there that isn't set otherwise.
      */
-    public void saveEmulator(CustomEmulators.Emu e, CustomEmulators.Emu old) throws IOException {
+    public void saveEmulator(CustomEmulators.Emu e, CustomEmulators.Emu old) throws IOException { saveEmulator(e, old, false); }
+
+    /** intoOwn: you agreed to add its launch option to systems you defined yourself (see ownDefinitions). */
+    public void saveEmulator(CustomEmulators.Emu e, CustomEmulators.Emu old, boolean intoOwn) throws IOException {
         String problem = emulatorProblem(e, old);
         if (problem != null) throw new IOException(problem);
+        List<String> own = ownDefinitions(e.systems);
+        if (old != null) own.removeAll(old.systems);   // agreed to when it was added
+        if (!own.isEmpty() && !intoOwn)
+            throw new IOException("Your custom systems file has its own definition of " + join(own) + ". Agree to add the emulator's line to it.");
         e.label = e.label.trim();
         e.defaults.retainAll(e.systems);
         Tx tx = new Tx((old == null ? "Added " : "Changed ") + e.label);

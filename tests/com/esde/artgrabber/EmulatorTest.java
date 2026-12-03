@@ -129,9 +129,29 @@ public class EmulatorTest {
         check(EsdeConfig.systemBlock(read(sys), "ps2") == null, "last addition gone: ES-DE's own PS2 again");
 
         // ---- refusals
+        // ---- a system you (or another app) defined yourself: only with your OK, one marked line, nothing else changed
         CustomEmulators.Emu g = CustomEmulators.preset("com.joeysretro.joey64");
-        g.label = "Joey GBA"; g.systems.clear(); g.systems.add("gba");
-        check(cfg.emulatorProblem(g, null) != null && cfg.emulatorProblem(g, null).contains("Joey GBA"), "system you defined yourself: explained with the line to add");
+        g.label = "Joey GBA"; g.systems.clear(); g.systems.add("gba"); g.defaults.add("gba");
+        String ownBefore = read(sys);
+        check(cfg.emulatorProblem(g, null) == null && cfg.ownDefinitions(g.systems).equals(Collections.singletonList("gba")), "own definition found, not an error");
+        boolean refusedOwn = false;
+        try { cfg.saveEmulator(g, null); } catch (IOException ex) { refusedOwn = true; }
+        check(refusedOwn && read(sys).equals(ownBefore), "not changed without your OK");
+        cfg.saveEmulator(g, null, true);
+        String gba = EsdeConfig.systemBlock(read(sys), "gba");
+        check(gba.contains("<fullname>My GBA</fullname>") && labels(gba).equals(Arrays.asList("A", "Joey GBA")) && wellFormed(sys), "line added after your own: " + labels(gba));
+        check(gba.contains("</command>" + EsdeConfig.LINE_MARK) && !EsdeConfig.isOurs(read(sys), gba), "marked line; still your definition");
+        check(read(sys).replace("        " + g.commandXml() + EsdeConfig.LINE_MARK + "\n", "").equals(ownBefore), "nothing else in the file changed");
+        check("Joey GBA".equals(cfg.systemEmulator("gba")), "made the system's emulator");
+        CustomEmulators.Emu clashOwn = CustomEmulators.preset("com.joeysretro.joey64");
+        clashOwn.label = "A"; clashOwn.systems.clear(); clashOwn.systems.add("gba");
+        check(cfg.emulatorProblem(clashOwn, null) != null, "your definition's names count as taken");
+        CustomEmulators.Emu g2 = g.copy();
+        g2.label = "Joey GBA 2";
+        cfg.saveEmulator(g2, g);
+        check(labels(EsdeConfig.systemBlock(read(sys), "gba")).equals(Arrays.asList("A", "Joey GBA 2")) && "Joey GBA 2".equals(cfg.systemEmulator("gba")), "rename: your OK isn't asked again");
+        cfg.deleteEmulator(g2);
+        check(read(sys).equals(ownBefore) && cfg.systemEmulator("gba") == null, "removed: your definition exactly as it was");
         CustomEmulators.Emu bad = CustomEmulators.preset("com.joeysretro.joey64");
         bad.label = "Bad"; bad.launch = "%EXTRA_x%=\"open";
         check(cfg.emulatorProblem(bad, null) != null, "unclosed quote refused");

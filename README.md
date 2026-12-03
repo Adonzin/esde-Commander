@@ -35,7 +35,8 @@ The **Emulators** screen adds any Android emulator to ES-DE's own systems: a new
 - Known emulators fill themselves in. Joey64: `com.joeysretro.joey64/com.joeysretro.joey64.MainActivity`, VIEW with `%ROMPROVIDER%`, for Nintendo 64 and 64DD, from its README's *Starting games from a frontend*.
 - Each system gets a copy of ES-DE's definition in `custom_systems/es_systems.xml` with the emulator's launch option after ES-DE's own: `%ANDROIDAPP%=package/activity` plus the launch settings. That form needs no `es_find_rules.xml` entry. Android ports and added emulators share the same copy, and app updates bring newer ES-DE definitions.
 - Optionally it becomes the emulator ES-DE uses for the whole system (the gamelist's `alternativeEmulator`, as ES-DE writes it). Otherwise choose it in ES-DE: *Other settings → Alternative emulators*, or per game.
-- Renaming keeps games that were set to it; removing one sends those games back to the system's emulator and, when nothing else is added, puts ES-DE's own definition back. Every change can be undone. Systems you defined yourself are never changed: the app shows the line to add instead.
+- **A system you (or another app) already defined** in `custom_systems/es_systems.xml`: ES-DE uses that entry instead of its own, so with your OK the emulator's launch option is added to it as one line ending in `<!-- added by ES-DE Commander -->`, after your own options. Only those lines are ever changed or removed there; extra file types aren't added to your entry.
+- Renaming keeps games that were set to it; removing one sends those games back to the system's emulator and, when nothing else is added, puts ES-DE's own definition back. Every change can be undone.
 - The list lives in `ES-DE/commander/emulators.json`.
 
 ## Themes and custom looks
